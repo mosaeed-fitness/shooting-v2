@@ -1057,10 +1057,18 @@ function viewShFile(id){
      tile('آخر فرق',(delta!=null?((delta>0?'+':'')+delta):'—'),'')+
    '</div>';
   h+=progCharts(s);
-  if(bestSess&&bestAcc!=null){
+  let trioSess=bestSess, trioCm=bestAcc;
+  if(!trioSess){
+    const byNew=all.slice().reverse();
+    for(let i=0;i<byNew.length;i++){
+      const t=trioOf(byNew[i].shots,byNew[i].face);
+      if(t){trioSess=byNew[i];trioCm=t.cm;break;}
+    }
+  }
+  if(trioSess){
     h+='<div class="item" style="margin-top:12px;text-align:center"><div style="font-weight:900;margin-bottom:6px">دقة التجميع — أقرب ٣ طلقات</div>'+
-       '<div style="display:flex;justify-content:center">'+faceSVGFor(bestSess.face||'circles',bestSess.shots,280,true)+'</div>'+
-       '<div style="font-weight:900;color:var(--accent);margin-top:8px">منتصف المثلث بعيد <span class="num">'+bestAcc+'</span> سم عن سنتر الهدف</div>'+
+       '<div style="display:flex;justify-content:center">'+faceSVGFor(trioSess.face||'circles',trioSess.shots,280,true)+'</div>'+
+       (trioCm!=null?('<div style="font-weight:900;color:var(--accent);margin-top:8px">منتصف المثلث بعيد <span class="num">'+trioCm+'</span> سم عن سنتر الهدف</div>'):('<div class="hintline" style="margin-top:8px">الشكل ده مش بمقاس سنتيمتر — المثلث بيوضح التجميع بس.</div>'))+
        trioLegend()+'</div>';
   }
   if(delta!=null){
@@ -1158,6 +1166,7 @@ function viewHome(){
       primary+
     '</div>';
   h+='<div class="actgrid">'+
+      '<button class="act" onclick="go(\'prec\')"><span class="ic">🎯</span><span class="tt">تحليل الدقة</span><span class="st">مثلث أقرب ٣ طلقات</span></button>'+
       '<button class="act" onclick="go(\'rank\')"><span class="ic">🏆</span><span class="tt">ترتيب الرماة</span><span class="st">الأعلى إصابة، والتعادل بالأدق</span></button>'+
       '<button class="act" onclick="go(\'daily\')"><span class="ic">📄</span><span class="tt">تقرير اليوم</span><span class="st">رماية النهاردة</span></button>'+
       '<button class="act" onclick="go(\'sheet\')"><span class="ic">🖨</span><span class="tt">نتيجة كل المختبرين</span><span class="st">ورقة واحدة للطباعة</span></button>'+
@@ -2149,17 +2158,20 @@ function trioOf(shots,face){
   }
   const gx=(best[0].x+best[1].x+best[2].x)/3, gy=(best[0].y+best[1].y+best[2].y)/3;
   const c=centreOf(face), k=cmPerUnit(face);
-  if(!k)return null;
   /* حماية: بيانات قديمة أو تالفة بمقاسات مش منطقية متطلعش رقم غلط */
   for(let i=0;i<3;i++){if(Math.abs(best[i].x)>1.3||Math.abs(best[i].y)>1.3)return null;}
-  const cm=Math.hypot(gx-c.x,gy-c.y)*k;
-  if(!(cm>=0&&cm<500))return null;
-  return {pts:best,cx:gx,cy:gy,cm:Math.round(cm*10)/10,centre:c,k:k};
+  /* المثلث بيتحسب لكل شكل. رقم السنتيمتر بس للأشكال اللي ليها مقاس حقيقي */
+  let cm=null;
+  if(k){
+    const v=Math.hypot(gx-c.x,gy-c.y)*k;
+    if(v>=0&&v<500)cm=Math.round(v*10)/10;
+  }
+  return {pts:best,cx:gx,cy:gy,cm:cm,centre:c,k:k};
 }
 function accCmOf(x){
   if(!x)return null;
   const t=trioOf(x.shots,x.face);
-  if(t)return t.cm;
+  if(t&&t.cm!=null)return t.cm;
   if(x.cmAvg!=null&&x.cmAvg>=0&&x.cmAvg<500)return x.cmAvg;
   return null;
 }
@@ -2175,7 +2187,7 @@ function trioMarkup(shots,fid,size){
   s+='<line x1="'+t.cx.toFixed(3)+'" y1="'+t.cy.toFixed(3)+'" x2="'+t.centre.x.toFixed(3)+'" y2="'+t.centre.y.toFixed(3)+'" stroke="#e0a13c" stroke-width="0.014" stroke-dasharray="0.05 0.03"/>';
   s+='<circle cx="'+t.cx.toFixed(3)+'" cy="'+t.cy.toFixed(3)+'" r="0.028" fill="#e0a13c" stroke="#0a0d0e" stroke-width="0.008"/>';
   s+='<circle cx="'+t.centre.x.toFixed(3)+'" cy="'+t.centre.y.toFixed(3)+'" r="0.022" fill="none" stroke="#e0a13c" stroke-width="0.012"/>';
-  if((size||0)>=170){
+  if((size||0)>=170&&t.cm!=null){
     const lx=t.cx, ly=t.cy-0.13;
     const w=0.115*(String(t.cm).length+3);
     s+='<rect x="'+(lx-w/2).toFixed(3)+'" y="'+(ly-0.075).toFixed(3)+'" width="'+w.toFixed(3)+'" height="0.11" rx="0.03" fill="#0a0d0e" opacity="0.85"/>';
@@ -2894,23 +2906,46 @@ function viewPrec(){
     const bh=best?(best.hits!=null?best.hits:0):0;
     const bp=best?(best.planned||0):0;
     return {s:s,best:best,acc:(best?accCmOf(best):null),hits:hits,sess:ssAll.length,bh:bh,bp:bp,full:(bp>0&&bh>=bp)};
-  }).filter(function(r){return r.acc!=null;}).sort(function(a,b){
+  });
+  const cmRows=rows.filter(function(r){return r.acc!=null;}).sort(function(a,b){
     return a.acc-b.acc;
   });
+  const triRows=S.shooters.map(function(s){
+    const ss=(s.sessions||[]).slice().sort(function(a,b){return String(b.created||'').localeCompare(String(a.created||''));});
+    for(let i=0;i<ss.length;i++){
+      const t=trioOf(ss[i].shots,ss[i].face);
+      if(t&&t.cm==null)return {s:s,x:ss[i],t:t};
+    }
+    return null;
+  }).filter(function(r){return !!r&&!cmRows.some(function(c){return c.s.id===r.s.id;});});
   let h=stepBar('تحليل الدقة','ترتيب الرماة بالأدق: المسافة من منتصف مثلث أقرب ٣ طلقات لحد سنتر الهدف — الأقل أفضل.');
   h+='<div class="hero"><div class="lbl">تحليل الدقة</div><div class="big" style="font-size:24px">ترتيب أفضل رامي</div>'+
     '<div class="sub">الدقة = أقرب ٣ طلقات لبعض → المثلث بينهم → منتصف المثلث → بعده عن سنتر الهدف بالسنتيمتر. الأقل أفضل.</div></div>';
   h+='<div class="gnote" style="margin:0 0 10px">الرقم ده بيقيس <b>جودة التجميع</b> بس — مش عدد الإصابات. الرامي اللي ضيّع طلقة أو اتنين ممكن يكون تجميعه أحسن من اللي جاب كل حاجة، والترتيب العام بيفضل بعدد الإصابات الأول.</div>';
-  if(!rows.length){
-    h+='<div class="empty">لسه مفيش نتايج كلها إصابة بـ٣ طلقات على الأقل.</div>';
-  }else{
-    rows.forEach(function(r,i){
+  if(!cmRows.length&&!triRows.length){
+    h+='<div class="empty">لسه مفيش رماية فيها ٣ طلقات على الشكل على الأقل.<br>أول ما تتسجل ٣ إصابات على الشكل، المثلث بيظهر هنا لوحده.</div>';
+  }
+  if(cmRows.length){
+    cmRows.forEach(function(r,i){
       const medal=(i===0?'🥇':(i===1?'🥈':(i===2?'🥉':String(i+1))));
       h+='<div class="item"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px">'+
         '<div style="font-weight:800;font-size:15.5px">'+medal+' '+esc(r.s.name||'بدون اسم')+'</div>'+
         '<div class="pill g"><span class="num">'+r.acc+'</span> سم</div></div>'+
         '<div class="hintline" style="margin-top:6px">'+(r.bp?('<span class="num">'+r.bh+'</span> من <span class="num">'+r.bp+'</span> إصابة في أحسن رماية'):('إصابات <span class="num">'+r.hits+'</span>'))+(r.full?' • <b style="color:var(--ok)">كل طلقاته إصابة</b>':'')+'</div>'+
         (r.best?('<div style="display:flex;justify-content:center;margin-top:10px">'+faceSVGFor(r.best.face||'circles',r.best.shots,260,true)+'</div>'):'')+
+        '</div>';
+    });
+    h+=trioLegend();
+  }
+  if(triRows.length){
+    h+='<div class="sec"><h2>أشكال من غير مقياس سنتيمتر</h2></div>';
+    h+='<div class="gnote" style="margin:0 0 10px">دوائر التقييم مش ليها مقاس سنتيمتر في البرنامج، فالمثلث بيوضح التجميع من غير رقم.</div>';
+    triRows.forEach(function(r){
+      h+='<div class="item"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px">'+
+        '<div style="font-weight:800;font-size:15.5px">'+esc(r.s.name||'بدون اسم')+'</div>'+
+        '<div class="pill"><span class="num">'+(r.x.hits!=null?r.x.hits:0)+'</span> من <span class="num">'+(r.x.planned||0)+'</span></div></div>'+
+        '<div style="display:flex;justify-content:center;margin-top:10px">'+faceSVGFor(r.x.face||'circles',r.x.shots,260,true)+'</div>'+
+        '<div class="hintline" style="margin-top:8px">أقرب ٣ طلقات متجمّعة — من غير رقم سنتيمتر.</div>'+
         '</div>';
     });
     h+=trioLegend();
